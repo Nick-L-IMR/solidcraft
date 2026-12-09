@@ -9,6 +9,9 @@
 //! size. The shared panel host owns its title, close, collapse and placement. Built from kit pieces
 //! only (#8206).
 
+mod pins;
+mod workspace;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -139,6 +142,10 @@ pub struct LibraryState {
     pub entries: Vec<Entry>,
     pub error: Option<String>,
     pub filter: String,
+    workspace: workspace::Workspace,
+    search_results: Vec<Entry>,
+    search_sort: Option<LibrarySort>,
+    displayed_query: String,
     /// The card picked last (a click), drawn with the accent edge.
     pub selected: Option<PathBuf>,
     /// Where the panel's body was painted this frame (cleared each tick): a part let go over it is
@@ -219,6 +226,10 @@ fn root(app: &SolveApp) -> Option<PathBuf> {
 
 /// Show the library from `folder` (kept in the preferences).
 pub fn set_folder(app: &mut SolveApp, folder: &str) {
+    app.parts_library.workspace.refresh();
+    app.parts_library.filter.clear();
+    app.parts_library.search_results.clear();
+    app.parts_library.displayed_query.clear();
     app.preferences.library_folder = folder.to_string();
     app.preferences.library_open = true;
     app.preferences.library_subfolder.clear();
@@ -539,6 +550,7 @@ struct Acts {
     open: Option<PathBuf>,
     insert: Option<PathBuf>,
     select: Option<PathBuf>,
+    toggle_pin: Option<PathBuf>,
 }
 
 /// The shared panel's body: the folder's breadcrumb, the search, the size, the cards and the hint.
@@ -604,7 +616,10 @@ pub(crate) fn app_bar_toggle(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::
 pub(crate) fn header_action(app: &mut SolveApp, id: &str) {
     match id {
         // The next tick reads it again.
-        "refresh" => app.parts_library.listed = None,
+        "refresh" => {
+            app.parts_library.listed = None;
+            app.parts_library.workspace.refresh();
+        }
         "choose-folder" => choose_folder(app),
         "design-folder" => {
             if let Some(dir) = app.session.path.as_deref().and_then(|p| Path::new(p).parent()).map(|d| d.to_string_lossy().to_string()) {
@@ -620,6 +635,7 @@ fn take(app: &mut SolveApp, ctx: &egui::Context, acts: Acts) {
         app.preferences.library_open = false;
     }
     if acts.refresh {
+        app.parts_library.workspace.refresh();
         refresh(app, ctx, true);
     }
     if acts.choose {
@@ -629,6 +645,11 @@ fn take(app: &mut SolveApp, ctx: &egui::Context, acts: Acts) {
         && let Some(dir) = app.session.path.as_deref().and_then(|p| Path::new(p).parent()).map(|d| d.to_string_lossy().to_string())
     {
         set_folder(app, &dir);
+    }
+    if let Some(path) = acts.toggle_pin
+        && let Some(root) = root(app)
+    {
+        pins::toggle(&mut app.preferences, &root, &path);
     }
     if let Some(p) = acts.select {
         // A second click on the selected card lets it go.
@@ -647,11 +668,24 @@ fn take(app: &mut SolveApp, ctx: &egui::Context, acts: Acts) {
     }
 }
 
-/// The shown folder's entries the search leaves, in the library's sort order (#23334).
-fn filtered(app: &SolveApp) -> Vec<Entry> {
-    let filter = app.parts_library.filter.to_lowercase();
-    let entries = app.parts_library.entries.iter().filter(|e| filter.is_empty() || e.name.to_lowercase().contains(&filter)).cloned().collect();
-    sorted(entries, app.preferences.library_sort)
+/// Pinned designs stay within reach while the user browses the library.
+fn pinned_designs(app: &mut SolveApp, ui: &mut egui::Ui, root: &Path, acts: &mut Acts) {
+    let entries = pins::entries(&app.preferences, root);
+    if entries.is_empty() {
+        return;
+    }
+    crate::ui_kit::section_heading(ui, tr!("parts_library.pinned_designs"));
+    let height = Tokens::get().control_height;
+    let room = (ui.available_height() * 0.22).clamp(height, height * 4.0);
+    egui::ScrollArea::vertical().id_salt("library_pins").max_height(room).show_rows(ui, height, entries.len(), |ui, rows| {
+        for entry in &entries[rows] {
+            let accent = crate::workspace::tab_accent(&Tokens::get(), "MODEL");
+            let selected = app.parts_library.selected.as_ref() == Some(&entry.path);
+            let response = crate::ui_kit::part_row(ui, &entry.name, "body", None, selected, accent);
+            crate::scenario::publish_handle(&format!("library:pinned:{}", entry.name), response.rect.center());
+            file_actions(app, ui, acts, entry, response);
+        }
+    });
 }
 
 /// Returns the body's natural height: its fixed bands plus the whole list, however much of it
@@ -665,37 +699,67 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
         return ui.cursor().top() - top;
     };
     let here = current(app).unwrap_or_else(|| root.clone());
+    pinned_designs(app, ui, &root, acts);
     breadcrumb(app, ui, &root, &here, acts);
     search(app, ui, acts);
+    let searching = !app.parts_library.filter.trim().is_empty();
+    if searching {
+        let found = app.parts_library.workspace.search(ui, &root, app.parts_library.filter.trim());
+        let sort = app.preferences.library_sort;
+        if let Some(matches) = found {
+            app.parts_library.search_results = sorted(matches, sort);
+        } else if app.parts_library.search_sort != Some(sort) {
+            let matches = std::mem::take(&mut app.parts_library.search_results);
+            app.parts_library.search_results = sorted(matches, sort);
+        }
+        app.parts_library.search_sort = Some(sort);
+        if !app.parts_library.workspace.search_pending() {
+            app.parts_library.displayed_query.clone_from(&app.parts_library.filter);
+        }
+    } else {
+        app.parts_library.search_results.clear();
+        app.parts_library.displayed_query.clear();
+        if let Some(dir) = app.parts_library.workspace.tree(ui, &root, &here) {
+            acts.enter = Some(dir);
+        }
+    }
     let mut size = LibrarySize::ALL.iter().position(|s| *s == app.preferences.library_size).unwrap_or(1);
     let labels: Vec<&str> = LibrarySize::ALL.iter().map(|s| solidcraft_ui_text::tr_by_id(s.label_id())).collect();
-    if crate::ui_kit::segmented(
-        ui,
-        &mut size,
-        &labels,
-        crate::ui_kit::Segments {
-            targets: &["library:size_small", "library:size_medium", "library:size_large", "library:size_list"],
-            ..Default::default()
-        },
-    ) {
+    if !searching
+        && crate::ui_kit::segmented(
+            ui,
+            &mut size,
+            &labels,
+            crate::ui_kit::Segments {
+                targets: &["library:size_small", "library:size_medium", "library:size_large", "library:size_list"],
+                ..Default::default()
+            },
+        )
+    {
         app.preferences.library_size = LibrarySize::ALL[size];
     }
     let room = ui.available_height() - crate::ui_kit::catalog_footer_height(ui) - t.space_8;
     let list = egui::ScrollArea::vertical().id_salt("library_list").max_height(room.max(0.0)).auto_shrink([false, true]);
     // How much taller the whole list is than the part of it that shows.
     let mut hidden = 0.0;
-    if let Some(error) = app.parts_library.error.clone() {
+    if searching && app.parts_library.workspace.search_pending() {
+        // The workspace shows its progress above the results.
+    } else if !searching && let Some(error) = app.parts_library.error.clone() {
         unreadable(ui, &error, acts);
-    } else if reading(app) {
+    } else if !searching && reading(app) {
         let out = list.show(ui, |ui| placeholders(app, ui));
         hidden = (out.content_size.y - out.inner_rect.height()).max(0.0);
-    } else if app.parts_library.entries.is_empty() {
+    } else if !searching && app.parts_library.entries.is_empty() {
         state(ui, "folder", None, tr!("parts_library.empty"));
         if crate::ui_kit::button(ui, tr!("parts_library.choose_another"), crate::ui_kit::Button::Normal).clicked() {
             acts.choose = true;
         }
     } else {
-        let entries = filtered(app);
+        let entries = if searching {
+            std::mem::take(&mut app.parts_library.search_results)
+        } else {
+            sorted(app.parts_library.entries.clone(), app.preferences.library_sort)
+        };
         if entries.is_empty() {
             state(ui, "folder", Some(t.form_dim), tr!("parts_library.no_match"));
             let clear = crate::ui_kit::button(ui, tr!("parts_library.clear_search"), crate::ui_kit::Button::Normal);
@@ -705,8 +769,8 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
             }
         } else {
             // Only the rows in sight are laid out, and only their pictures drawn.
-            let grid =
-                card_size(app.preferences.library_size).map(|size| Grid::new(size, ui.available_width() - SCROLL_BAR, ui.spacing().item_spacing.y));
+            let grid = card_size(if searching { LibrarySize::List } else { app.preferences.library_size })
+                .map(|size| Grid::new(size, ui.available_width() - SCROLL_BAR, ui.spacing().item_spacing.y));
             let now = ui.input(|i| i.time);
             if let (Some(was), Some(grid)) = (app.parts_library.grid, grid)
                 && !was.same_columns(&grid)
@@ -724,6 +788,9 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
             if hidden - out.state.clamped_offset().y > 1.0 {
                 fade_out_below(ui, out.inner_rect, t.panel);
             }
+        }
+        if searching {
+            app.parts_library.search_results = entries;
         }
     }
     footer(ui);
@@ -803,7 +870,7 @@ pub(crate) fn sort_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
 
 /// "N items" ("1 item"); while searching, those the search leaves.
 fn item_count(app: &SolveApp) -> String {
-    let n = if app.parts_library.filter.is_empty() { app.parts_library.entries.len() } else { filtered(app).len() };
+    let n = if app.parts_library.filter.trim().is_empty() { app.parts_library.entries.len() } else { app.parts_library.search_results.len() };
     solidcraft_ui_text::format(if n == 1 { "parts_library.items_one" } else { "parts_library.items" }, &[("n", &n.to_string())])
 }
 
@@ -861,7 +928,7 @@ fn breadcrumb(app: &SolveApp, ui: &mut egui::Ui, root: &Path, here: &Path, acts:
 /// F5 reads the folder again.
 fn search(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) {
     let id = egui::Id::unique("library_search");
-    let r = crate::ui_kit::search_field(ui, id, &mut app.parts_library.filter, tr!("parts_library.search"));
+    let r = crate::ui_kit::search_field(ui, id, &mut app.parts_library.filter, tr!("parts_library.search_all"));
     crate::scenario::publish_handle("library:search", r.rect.center());
     let over = app.parts_library.shown.is_some_and(|c| ui.ctx().pointer_hover_pos().is_some_and(|p| c.contains(p)));
     let nothing_focused = ui.ctx().memory(|m| m.focused().is_none());
@@ -988,36 +1055,49 @@ fn list_view(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts, entries: &[
                     }
                     continue;
                 }
-                if r.clicked() {
-                    acts.select = Some(e.path.clone());
-                }
-                // The card's own response carries the drag (an overlaid drag source took the
-                // pointer from it: no right click, no double click, #4432): a primary drag carries
-                // the part to the view, which inserts it where it is let go; a double click or the
-                // menu's Open opens it as its own document (a STEP or mesh file too).
-                if r.drag_started_by(egui::PointerButton::Primary) {
-                    egui::DragAndDrop::set_payload(ui.ctx(), Dragged(e.path.clone()));
-                }
-                if r.dragged_by(egui::PointerButton::Primary) {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    drag_chip(ui, e);
-                }
-                if r.double_clicked() {
-                    acts.open = Some(e.path.clone());
-                }
-                let insert = if e.kind == Kind::Design { tr!("parts_library.insert") } else { tr!("parts_library.import") };
-                let mut insert_item = crate::ui_kit::Item::action("library:menu_insert", insert, "");
-                insert_item.aliases.push("library:menu_insert".into());
-                let mut open_item = crate::ui_kit::Item::action("library:menu_open", tr!("parts_library.open"), "");
-                open_item.aliases.push("library:menu_open".into());
-                if let Some(picked) = crate::ui_kit::Menu::context_items(&r, &[insert_item, open_item]) {
-                    match picked.id.as_str() {
-                        "library:menu_insert" => acts.insert = Some(e.path.clone()),
-                        "library:menu_open" => acts.open = Some(e.path.clone()),
-                        _ => {}
-                    }
-                }
+                file_actions(app, ui, acts, e, r);
             }
+        }
+    }
+}
+
+/// Pins, search results and file cards act on the same source file.
+fn file_actions(app: &SolveApp, ui: &egui::Ui, acts: &mut Acts, e: &Entry, r: egui::Response) {
+    if r.clicked() {
+        acts.select = Some(e.path.clone());
+    }
+    // The card's own response carries the drag (an overlaid drag source took the
+    // pointer from it: no right click, no double click, #4432): a primary drag carries
+    // the part to the view, which inserts it where it is let go; a double click or the
+    // menu's Open opens it as its own document (a STEP or mesh file too).
+    if r.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(ui.ctx(), Dragged(e.path.clone()));
+    }
+    if r.dragged_by(egui::PointerButton::Primary) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        drag_chip(ui, e);
+    }
+    if r.double_clicked() {
+        acts.open = Some(e.path.clone());
+    }
+    let insert = if e.kind == Kind::Design { tr!("parts_library.insert") } else { tr!("parts_library.import") };
+    let mut insert_item = crate::ui_kit::Item::action("library:menu_insert", insert, "");
+    insert_item.aliases.push("library:menu_insert".into());
+    let mut open_item = crate::ui_kit::Item::action("library:menu_open", tr!("parts_library.open"), "");
+    open_item.aliases.push("library:menu_open".into());
+    let mut items = vec![insert_item, open_item];
+    if e.kind == Kind::Design
+        && let Some(root) = root(app)
+    {
+        let label = if pins::contains(&app.preferences, &root, &e.path) { tr!("parts_library.unpin") } else { tr!("parts_library.pin") };
+        items.push(crate::ui_kit::Item::action("library:toggle_pin", label, "").alias("library:toggle_pin"));
+    }
+    if let Some(picked) = crate::ui_kit::Menu::context_items(&r, &items) {
+        match picked.id.as_str() {
+            "library:menu_insert" => acts.insert = Some(e.path.clone()),
+            "library:toggle_pin" => acts.toggle_pin = Some(e.path.clone()),
+            "library:menu_open" => acts.open = Some(e.path.clone()),
+            _ => {}
         }
     }
 }
@@ -1068,6 +1148,30 @@ pub fn control(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::
         app.parts_library.current = Some(dir.clone());
         take_listing(app, (dir.clone(), list(&dir)));
     }
+    if let Some(query) = p.get("search").and_then(serde_json::Value::as_str)
+        && query != app.parts_library.filter
+    {
+        app.parts_library.workspace.clear_search();
+        app.parts_library.search_results.clear();
+        app.parts_library.displayed_query.clear();
+        app.parts_library.filter = query.to_owned();
+    }
+    for (key, pin) in [("pin", true), ("unpin", false)] {
+        if let Some(relative) = p.get(key).and_then(serde_json::Value::as_str) {
+            let root = root(app).ok_or("no library folder set")?;
+            let relative = Path::new(relative);
+            if !relative.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                return Err("Use a design path relative to the library folder".into());
+            }
+            let path = root.join(relative);
+            if Kind::of(&path) != Some(Kind::Design) || (pin && !path.is_file()) {
+                return Err("Choose a SolidCraft design in the library".into());
+            }
+            if pins::contains(&app.preferences, &root, &path) != pin {
+                pins::toggle(&mut app.preferences, &root, &path);
+            }
+        }
+    }
     if let Some(name) = p.get("insert").and_then(serde_json::Value::as_str) {
         let e = app
             .parts_library
@@ -1100,6 +1204,11 @@ pub fn control(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::
         "size": app.preferences.library_size.id(),
         "sort": app.preferences.library_sort.id(),
         "folder": app.preferences.library_folder,
+        "pinned": root(app).map(|root| pins::entries(&app.preferences, &root).into_iter().map(|e| e.name).collect::<Vec<_>>()).unwrap_or_default(),
+        "search": app.parts_library.filter,
+        "search_pending": !app.parts_library.filter.trim().is_empty()
+            && (app.parts_library.displayed_query != app.parts_library.filter || app.parts_library.workspace.search_pending()),
+        "matches": app.parts_library.search_results.iter().map(|e| &e.name).collect::<Vec<_>>(),
         "shown": current(app).map(|p| p.to_string_lossy().to_string()),
         "entries": app.parts_library.entries.iter().map(|e| json!({"name": e.name, "kind": kind(e.kind), "path": e.path.to_string_lossy()})).collect::<Vec<_>>(),
         "error": app.parts_library.error,
@@ -1575,6 +1684,34 @@ mod tests {
         assert!(crate::scenario::rect_of("library:toggle").is_none(), "no button on the Start page");
     }
 
+    fn wait_for_search(h: &mut crate::scenario::Harness, count: &str) {
+        let start = std::time::Instant::now();
+        loop {
+            h.frames(1);
+            if !h.app.parts_library.workspace.search_pending() && item_count(&h.app) == count {
+                return;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "expected {count}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_new_query_waits_for_its_own_results() {
+        let mut h = crate::scenario::Harness::new();
+        parts(&h.dir);
+        let folder = h.dir.to_owned();
+        let initial = control(&mut h.app, &json!({"folder": folder, "open": true, "search": "bracket"})).unwrap();
+        assert_eq!(initial["search_pending"], true);
+        wait_for_search(&mut h, "1 item");
+        let next = control(&mut h.app, &json!({"search": "Fasteners/pin"})).unwrap();
+        assert_eq!(next["search_pending"], true);
+        wait_for_search(&mut h, "1 item");
+        let ready = control(&mut h.app, &json!({})).unwrap();
+        assert_eq!(ready["search_pending"], false);
+        assert_eq!(ready["matches"], json!([Path::new("Fasteners").join("pin.solidcraft")]));
+    }
+
     /// A search that leaves nothing says so and clears with one click; the count follows it.
     #[test]
     fn a_search_with_no_match_clears_with_one_click() {
@@ -1584,9 +1721,9 @@ mod tests {
         h.frames(3);
         assert_eq!(item_count(&h.app), "3 items");
         h.app.parts_library.filter = "brack".into();
-        assert_eq!(item_count(&h.app), "1 item", "the search's count, singular");
+        wait_for_search(&mut h, "1 item");
         h.app.parts_library.filter = "zzz".into();
-        h.frames(2);
+        wait_for_search(&mut h, "0 items");
         let clear = crate::scenario::handle_at("library:clear_search").expect("Clear search");
         h.step(&json!({"click": [clear.x, clear.y]})).unwrap();
         h.frames(2);

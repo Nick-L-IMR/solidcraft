@@ -1,0 +1,66 @@
+{
+  "en": {
+    "parts_library.pin": "Pin design",
+    "parts_library.pinned_designs": "Pinned designs",
+    "parts_library.search_all": "Search all folders",
+    "parts_library.unpin": "Unpin design",
+    "parts_library.workspace_loading": "Reading folders…",
+    "parts_library.workspace_partial": "The scan limit was reached. Some folders or files are missing from this list."
+  },
+  "de": {
+    "parts_library.pin": "Konstruktion anheften",
+    "parts_library.pinned_designs": "Angeheftete Konstruktionen",
+    "parts_library.search_all": "Alle Ordner durchsuchen",
+    "parts_library.unpin": "Konstruktion lösen",
+    "parts_library.workspace_loading": "Ordner werden gelesen…",
+    "parts_library.workspace_partial": "Das Suchlimit wurde erreicht. Einige Ordner oder Dateien fehlen in dieser Liste."
+  },
+  "ar": {
+    "parts_library.pin": "تثبيت التصميم",
+    "parts_library.pinned_designs": "التصاميم المثبتة",
+    "parts_library.search_all": "البحث في جميع المجلدات",
+    "parts_library.unpin": "إلغاء تثبيت التصميم",
+    "parts_library.workspace_loading": "جارٍ قراءة المجلدات…",
+    "parts_library.workspace_partial": "بلغ الفحص حده الأقصى. لا تظهر بعض المجلدات أو الملفات في هذه القائمة."
+  },
+  "he": {
+    "parts_library.pin": "הצמדת עיצוב",
+    "parts_library.pinned_designs": "עיצובים מוצמדים",
+    "parts_library.search_all": "חיפוש בכל התיקיות",
+    "parts_library.unpin": "ביטול הצמדת העיצוב",
+    "parts_library.workspace_loading": "קורא תיקיות…",
+    "parts_library.workspace_partial": "הסריקה הגיעה למגבלה. חלק מהתיקיות או הקבצים חסרים ברשימה."
+  },
+  "ja": {
+    "parts_library.pin": "設計をピン留め",
+    "parts_library.pinned_designs": "ピン留めした設計",
+    "parts_library.search_all": "すべてのフォルダーを検索",
+    "parts_library.unpin": "設計のピン留めを解除",
+    "parts_library.workspace_loading": "フォルダーを読み込み中…",
+    "parts_library.workspace_partial": "スキャンの上限に達しました。一部のフォルダーやファイルはこの一覧に表示されません。"
+  },
+  "ko": {
+    "parts_library.pin": "설계 고정",
+    "parts_library.pinned_designs": "고정된 설계",
+    "parts_library.search_all": "모든 폴더 검색",
+    "parts_library.unpin": "설계 고정 해제",
+    "parts_library.workspace_loading": "폴더 읽는 중…",
+    "parts_library.workspace_partial": "검색 한도에 도달했습니다. 일부 폴더나 파일이 목록에 표시되지 않습니다."
+  },
+  "vi": {
+    "parts_library.pin": "Ghim thiết kế",
+    "parts_library.pinned_designs": "Thiết kế đã ghim",
+    "parts_library.search_all": "Tìm trong tất cả thư mục",
+    "parts_library.unpin": "Bỏ ghim thiết kế",
+    "parts_library.workspace_loading": "Đang đọc thư mục…",
+    "parts_library.workspace_partial": "Đã đạt giới hạn quét. Một số thư mục hoặc tệp không xuất hiện trong danh sách này."
+  },
+  "zh": {
+    "parts_library.pin": "固定设计",
+    "parts_library.pinned_designs": "已固定的设计",
+    "parts_library.search_all": "搜索所有文件夹",
+    "parts_library.unpin": "取消固定设计",
+    "parts_library.workspace_loading": "正在读取文件夹…",
+    "parts_library.workspace_partial": "已达到扫描上限。部分文件夹或文件未显示在此列表中。"
+  }
+}

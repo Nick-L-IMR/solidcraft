@@ -156,7 +156,7 @@ pub fn part_row(ui: &mut Ui, name: &str, icon: &str, badge: Option<&str>, select
     }
     let text =
         egui::Rect::from_min_max(egui::pos2(glyph.right() + t.space_8, rect.top()), egui::pos2(right.max(glyph.right() + t.space_8), rect.bottom()));
-    super::text::paint_text(ui, text, name, egui::FontId::proportional(t.font_small), t.form_ink, false);
+    super::text::paint_text_aligned(ui, text, name, egui::FontId::proportional(t.font_small), t.form_ink, false, name.contains(['/', '\\']));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     response.on_hover_text(name)
 }

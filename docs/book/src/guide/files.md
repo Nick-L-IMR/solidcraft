@@ -448,6 +448,16 @@ is one, with the drawing open in Drawing. Saving the design then writes the draw
 file leaves it out from its next save. In the web app a drawing opened from a `.scdwg` is saved with
 its design.
 
+## Browse and pin designs
+
+Open the **Parts library** with the documents button beside the File menu. Choose the folder that holds your designs.
+
+- Expand the arrows to see nested folders. Select a folder to see its files.
+- Type in **Search all folders** to find files anywhere in the library. Each result shows its path from the library folder.
+- Right-click a design and choose **Pin design**. Its shortcut stays at the top while you browse and returns when you reopen that library.
+- Double-click a design to open it. Drag it into an assembly to insert a linked component.
+- To remove a shortcut, right-click it and choose **Unpin design**.
+
 ## Opening a file while SolidCraft runs
 
 Opening a design from your file manager, or with `solidcraft part.sc`, while SolidCraft is already
